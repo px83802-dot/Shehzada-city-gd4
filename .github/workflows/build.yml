@@ -16,27 +16,32 @@ jobs:
       ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
 
     steps:
+      # 1. Download repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install Required Packages
+      # 2. Install Java
+      - name: Install Java and Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget unzip openjdk-17-jdk
+          sudo apt-get install -y openjdk-17-jdk wget unzip
 
-      - name: Setup Java
-        run: |
           echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
-          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> $GITHUB_PATH
 
-      - name: Download Godot 4.3
+      # 3. Download Godot 4.3
+      - name: Install Godot 4.3
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
+
           chmod +x Godot_v4.3-stable_linux.x86_64
+
           sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+
           godot --version
 
+      # 4. Install Android SDK
       - name: Install Android SDK
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -44,16 +49,16 @@ jobs:
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
 
           mkdir -p cmdline-temp
+
           unzip -q commandlinetools-linux-11076708_latest.zip -d cmdline-temp
 
           mv cmdline-temp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
 
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses || true
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
@@ -61,18 +66,23 @@ jobs:
             "ndk;23.2.8568313" \
             "cmake;3.10.2.4988404"
 
-      - name: Find and Extract Project ZIP
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+
+      # 5. Find and extract project ZIP
+      - name: Extract Godot Project
         run: |
-          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+          ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: Project ZIP not found!"
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP_FILE"
+          echo "ZIP FOUND: $ZIP_FILE"
 
           mkdir -p extracted
+
           unzip -q "$ZIP_FILE" -d extracted
 
           PROJECT_FILE=$(find extracted -type f -name "project.godot" | head -n 1)
@@ -84,24 +94,28 @@ jobs:
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
 
-          echo "Godot project found: $PROJECT_DIR"
+          echo "PROJECT FOUND: $PROJECT_DIR"
 
-      - name: Install Godot Android Export Templates
+      # 6. Download Godot Android templates
+      - name: Install Export Templates
         run: |
-          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
 
           mkdir -p template-temp
+
           unzip -q Godot_v4.3-stable_export_templates.tpz -d template-temp
+
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
 
           cp -r template-temp/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
           ls -la "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-      - name: Configure Godot Android SDK
+      # 7. Configure Android SDK and Java
+      - name: Configure Godot
         run: |
           mkdir -p "$HOME/.config/godot"
 
@@ -113,29 +127,102 @@ jobs:
           export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"
           EOF
 
-          echo "Android SDK:"
-          ls "$ANDROID_HOME/platforms"
-          ls "$ANDROID_HOME/build-tools/34.0.0"
+          # Create Android debug keystore
+          keytool -genkeypair \
+            -keystore "$HOME/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Check Android Export Preset
+          echo "Godot Android configuration ready."
+
+      # 8. Create export preset automatically
+      - name: Create Android Export Preset
         run: |
-          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
-            echo "ERROR: export_presets.cfg not found!"
-            exit 1
-          fi
+          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
+          [preset.0]
 
+          name="Android"
+          platform="Android"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path=""
+          patches=PackedStringArray()
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+
+          gradle_build/use_gradle_build=false
+          gradle_build/min_sdk="24"
+          gradle_build/target_sdk="34"
+
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+
+          version/code=1
+          version/name="1.0"
+
+          package/unique_name="com.bm.shehzadacity"
+          package/name="SHEHZADA CITY"
+          package/signed=true
+
+          keystore/debug="$HOME/debug.keystore"
+          keystore/debug_user="androiddebugkey"
+          keystore/debug_password="android"
+
+          keystore/release=""
+          keystore/release_user=""
+          keystore/release_password=""
+          EOF
+
+          echo "Export preset created:"
           cat "$PROJECT_DIR/export_presets.cfg"
 
+      # 9. Import project
+      - name: Import Godot Project
+        run: |
+          godot --headless --editor \
+            --path "$PROJECT_DIR" \
+            --quit
+
+      # 10. Build APK
       - name: Build Android APK
         run: |
-          mkdir -p build
+          mkdir -p "$GITHUB_WORKSPACE/build"
 
-          godot --headless --path "$PROJECT_DIR" \
+          godot --headless \
+            --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$GITHUB_WORKSPACE/build/SHEHZADA_CITY.apk"
 
+          if [ ! -f "$GITHUB_WORKSPACE/build/SHEHZADA_CITY.apk" ]; then
+            echo "ERROR: APK was not created!"
+            exit 1
+          fi
+
+          echo "APK BUILD SUCCESSFUL!"
+
+      # 11. Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
+
         with:
           name: SHEHZADA-CITY-APK
           path: build/SHEHZADA_CITY.apk
