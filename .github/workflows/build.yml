@@ -16,7 +16,8 @@ jobs:
       ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
 
     steps:
-      # 1. Download repository
+
+      # 1. Checkout
       - name: Checkout Repository
         uses: actions/checkout@v4
 
@@ -28,7 +29,7 @@ jobs:
 
           echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
 
-      # 3. Download Godot 4.3
+      # 3. Install Godot
       - name: Install Godot 4.3
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
@@ -41,7 +42,7 @@ jobs:
 
           godot --version
 
-      # 4. Install Android SDK
+      # 4. Android SDK
       - name: Install Android SDK
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -69,7 +70,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
 
-      # 5. Find and extract project ZIP
+      # 5. Extract Project ZIP
       - name: Extract Godot Project
         run: |
           ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
@@ -99,7 +100,7 @@ jobs:
 
           echo "PROJECT FOUND: $PROJECT_DIR"
 
-      # 6. Download Godot Android templates
+      # 6. Export Templates
       - name: Install Export Templates
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
@@ -114,7 +115,7 @@ jobs:
 
           ls -la "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-      # 7. Configure Android SDK and Java
+      # 7. Configure Godot
       - name: Configure Godot
         run: |
           mkdir -p "$HOME/.config/godot"
@@ -127,7 +128,6 @@ jobs:
           export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"
           EOF
 
-          # Create Android debug keystore
           keytool -genkeypair \
             -keystore "$HOME/debug.keystore" \
             -storepass android \
@@ -138,12 +138,10 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-          echo "Godot Android configuration ready."
-
-      # 8. Create export preset automatically
+      # 8. Create Android Export Preset
       - name: Create Android Export Preset
         run: |
-          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
+          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
           [preset.0]
 
           name="Android"
@@ -168,8 +166,6 @@ jobs:
           custom_template/release=""
 
           gradle_build/use_gradle_build=false
-          gradle_build/min_sdk="24"
-          gradle_build/target_sdk="34"
 
           architectures/armeabi-v7a=false
           architectures/arm64-v8a=true
@@ -183,19 +179,18 @@ jobs:
           package/name="SHEHZADA CITY"
           package/signed=true
 
-          keystore/debug="$HOME/debug.keystore"
-          keystore/debug_user="androiddebugkey"
-          keystore/debug_password="android"
+          keystore/debug=""
+          keystore/debug_user=""
+          keystore/debug_password=""
 
           keystore/release=""
           keystore/release_user=""
           keystore/release_password=""
           EOF
 
-          echo "Export preset created:"
-          cat "$PROJECT_DIR/export_presets.cfg"
+          echo "Android preset created successfully."
 
-      # 9. Import project
+      # 9. Import Project
       - name: Import Godot Project
         run: |
           godot --headless --editor \
