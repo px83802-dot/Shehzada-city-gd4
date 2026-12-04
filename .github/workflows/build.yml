@@ -1,215 +1,141 @@
-name: Build SHEHZADA CITY Android APK
+name: Build SHEHZADA CITY APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
 
 jobs:
-  build-android:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-22.04
 
-    container:
-      image: barichello/godot-ci:4.3
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/android-sdk
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install Java and Android SDK
-        shell: bash
+      - name: Install Required Packages
         run: |
-          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wget unzip openjdk-17-jdk
 
-          apt-get update
-          apt-get install -y openjdk-17-jdk wget unzip
+      - name: Setup Java
+        run: |
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
+          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> $GITHUB_PATH
 
-          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          export ANDROID_HOME="$HOME/android-sdk"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+      - name: Download Godot 4.3
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          chmod +x Godot_v4.3-stable_linux.x86_64
+          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
 
+      - name: Install Android SDK
+        run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
 
-          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
 
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
-            -O /tmp/android-commandline-tools.zip
+          mkdir -p cmdline-temp
+          unzip -q commandlinetools-linux-11076708_latest.zip -d cmdline-temp
 
-          mkdir -p /tmp/android-tools
-          unzip -q /tmp/android-commandline-tools.zip -d /tmp/android-tools
+          mv cmdline-temp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
 
-          mv /tmp/android-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
 
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses || true
 
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            --sdk_root="$ANDROID_HOME" \
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
-            "platforms;android-33" \
-            "build-tools;33.0.2" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
             "cmdline-tools;latest" \
             "ndk;23.2.8568313" \
             "cmake;3.10.2.4988404"
 
-          mkdir -p "$HOME/.config/godot"
-
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
-          [resource]
-          export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          EOF
-
-      - name: Find and Extract Uploaded Project ZIP
-        shell: bash
+      - name: Find and Extract Project ZIP
         run: |
-          set -euo pipefail
-
-          ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' \
-            ! -path './.git/*' | head -n 1)"
+          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No project ZIP found!"
+            echo "ERROR: Project ZIP not found!"
             exit 1
           fi
 
           echo "Found ZIP: $ZIP_FILE"
 
           mkdir -p extracted
-          unzip -o "$ZIP_FILE" -d extracted
+          unzip -q "$ZIP_FILE" -d extracted
 
-          PROJECT_FILE="$(find extracted -type f -name project.godot | head -n 1)"
+          PROJECT_FILE=$(find extracted -type f -name "project.godot" | head -n 1)
 
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: project.godot not found!"
+            echo "ERROR: project.godot not found inside ZIP!"
+            find extracted -maxdepth 4 -type f
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
 
-          echo "GODOT_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Godot project found: $PROJECT_DIR"
 
       - name: Install Godot Android Export Templates
-        shell: bash
         run: |
-          set -euo pipefail
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
 
-          mkdir -p "$TEMPLATE_DIR"
+          mkdir -p template-temp
+          unzip -q Godot_v4.3-stable_export_templates.tpz -d template-temp
 
-          wget -q \
-            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
-            -O /tmp/godot-templates.tpz
+          cp -r template-temp/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
-          mkdir -p /tmp/godot-templates
+          ls -la "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-          unzip -q /tmp/godot-templates.tpz -d /tmp/godot-templates
+      - name: Configure Godot Android SDK
+        run: |
+          mkdir -p "$HOME/.config/godot"
 
-          if [ -d /tmp/godot-templates/templates ]; then
-            cp -a /tmp/godot-templates/templates/. "$TEMPLATE_DIR/"
-          else
-            echo "ERROR: Templates folder not found!"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"
+          EOF
+
+          echo "Android SDK:"
+          ls "$ANDROID_HOME/platforms"
+          ls "$ANDROID_HOME/build-tools/34.0.0"
+
+      - name: Check Android Export Preset
+        run: |
+          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
+            echo "ERROR: export_presets.cfg not found!"
             exit 1
           fi
 
-          echo "4.3.stable" > "$TEMPLATE_DIR/version.txt"
+          cat "$PROJECT_DIR/export_presets.cfg"
 
-          ls -lh "$TEMPLATE_DIR"
-
-      - name: Create Debug Keystore
-        shell: bash
+      - name: Build Android APK
         run: |
-          set -euo pipefail
+          mkdir -p build
 
-          mkdir -p "$HOME/.android"
-
-          keytool -genkeypair -v \
-            -keystore "$HOME/.android/debug.keystore" \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Create Android Export Preset
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cat > "$GODOT_PROJECT_DIR/export_presets.cfg" <<EOF
-          [preset.0]
-          name="Android"
-          platform="Android"
-          runnable=true
-          dedicated_server=false
-          custom_features=""
-          export_filter="all_resources"
-          include_filter=""
-          exclude_filter=""
-          export_path="build/ShehzadaCity.apk"
-          encryption_include_filters=""
-          encryption_exclude_filters=""
-          encrypt_pck=false
-          encrypt_directory=false
-
-          [preset.0.options]
-          custom_template/debug=""
-          custom_template/release=""
-          gradle_build/use_gradle_build=false
-          gradle_build/export_format=0
-          architectures/armeabi-v7a=false
-          architectures/arm64-v8a=true
-          architectures/x86=false
-          architectures/x86_64=false
-          package/unique_name="com.bm.shehzadacity"
-          package/name="Shehzada City"
-          package/signed=true
-          version/code=1
-          version/name="1.0"
-          screen/immersive_mode=true
-          screen/orientation=1
-          permissions/internet=false
-          EOF
-
-      - name: Validate Godot Project
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          godot --headless \
-            --editor \
-            --path "$GODOT_PROJECT_DIR" \
-            --quit
-
-      - name: Export Android APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
-          export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="android"
-
-          mkdir -p "$GODOT_PROJECT_DIR/build"
-
-          godot --headless \
-            --path "$GODOT_PROJECT_DIR" \
+          godot --headless --path "$PROJECT_DIR" \
             --export-debug "Android" \
-            "$GODOT_PROJECT_DIR/build/ShehzadaCity.apk"
+            "$GITHUB_WORKSPACE/build/SHEHZADA_CITY.apk"
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
-
         with:
-          name: SHEHZADA-CITY-Android-APK
-          path: ${{ env.GODOT_PROJECT_DIR }}/build/ShehzadaCity.apk
-          if-no-files-found: error
+          name: SHEHZADA-CITY-APK
+          path: build/SHEHZADA_CITY.apk
